@@ -866,6 +866,21 @@ body {
   flex: 1;
 }
 
+.card-more {
+  margin: 10px 0 0;
+  font-size: 11px;
+}
+
+.card-more a {
+  color: var(--washi-faint);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.card-more a:hover {
+  color: var(--washi-dim);
+}
+
 /* 制限時間の選択 */
 .limit-picker {
   display: flex;
