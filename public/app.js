@@ -484,6 +484,9 @@ function startCard() {
       <button type="button" class="btn btn-next" id="start-btn">はじめる</button>
       <button type="button" class="btn btn-ghost" id="clear-records-btn">記録を消す</button>
     </div>
+    <p class="card-more">
+      <a href="https://tonbiattack.github.io/" target="_blank" rel="noopener noreferrer" aria-label="他のアプリを見る（新しいタブで開きます）">他のアプリを見る<span aria-hidden="true"> ↗</span></a>
+    </p>
   `;
 
   const modePicker = card.querySelector('#mode-picker');
@@ -611,6 +614,9 @@ function resultCard(view) {
       <button type="button" class="btn btn-next" id="retry-btn">もう一度</button>
       <button type="button" class="btn btn-ghost" id="back-btn">モード選択</button>
     </div>
+    <p class="card-more">
+      <a href="https://tonbiattack.github.io/" target="_blank" rel="noopener noreferrer" aria-label="他のアプリを見る（新しいタブで開きます）">他のアプリを見る<span aria-hidden="true"> ↗</span></a>
+    </p>
   `;
   card.querySelector('#retry-btn').addEventListener('click', startGame);
   card.querySelector('#back-btn').addEventListener('click', () => {
