@@ -113,7 +113,25 @@ function main() {
   mkdirSync(DIST, { recursive: true });
 
   // 3. 静的ファイルをコピー
-  for (const file of ['index.html', 'styles.css', 'app.js', 'records.js', 'engine.js', 'format.js', 'explain.js', 'i18n.js']) {
+  for (const file of [
+    'index.html',
+    'styles.css',
+    'app.js',
+    'records.js',
+    'engine.js',
+    'format.js',
+    'explain.js',
+    'i18n.js',
+    'favicon.ico',
+    'favicon.svg',
+    'favicon-16x16.png',
+    'favicon-32x32.png',
+    'apple-touch-icon.png',
+    'icon-192.png',
+    'icon-512.png',
+    'og-image.png',
+    'site.webmanifest',
+  ]) {
     cpSync(join(PUBLIC, file), join(DIST, file));
   }
 

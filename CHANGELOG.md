@@ -8,6 +8,7 @@
 
 ### Added
 
+- サイトアイコン（favicon / apple-touch-icon / PWAアイコン）、OGP画像、Webマニフェストを追加
 - 誤答時に「選んだ条件だとどうなったか」を展開式で表示（#23）。正解との差分（増えた行・足りない行）を色分けし、原因を1行で示す
 - 問題数を200問から320問へ拡充（#22）。Aggregate 6→30問、Pipeline 6→30問
 - Aggregate に3データセット追加（来店・成績・チケット）。`COUNT(*)` と `COUNT(列)` のNULL差、`HAVING`、`MAX`/`MIN`/`AVG` を収録

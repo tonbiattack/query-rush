@@ -172,6 +172,8 @@ public/
   format.js     選択肢ラベルの整形（長いSQLを句の区切りで改行）
   records.js    自己ベスト・履歴・誤答復習・苦手分析・言語設定（localStorage）
   i18n.js       日本語 / English 辞書と翻訳ヘルパー
+  favicon.svg / favicon.ico / favicon-*.png / apple-touch-icon.png / icon-*.png / og-image.png / site.webmanifest
+                サイトアイコン・OGP画像・Webマニフェスト
 scripts/
   check-questions.js  問題データの検証
   build-static.js     静的ビルド
