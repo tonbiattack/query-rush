@@ -1,0 +1,25 @@
+{
+  "name": "QUERY RUSH — SQL認識ゲーム",
+  "short_name": "QUERY RUSH",
+  "description": "SQLの実行結果から、どのクエリがその変化を起こしたかを4択で当てるSQL認識ゲーム。",
+  "lang": "ja",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#14170f",
+  "theme_color": "#14170f",
+  "icons": [
+    {
+      "src": "./icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
