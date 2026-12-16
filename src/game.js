@@ -103,6 +103,14 @@ export function createGame({
   now = () => Date.now(),
   questionSeconds,
   recentIds = [],
+  /** 時間制限なしの学習モード（#27） */
+  untimed = false,
+  /** 有限キュー（復習モード）。尽きたら終了する */
+  finite = false,
+  /** 誤答した問題を後ろに再追加する（復習の集中再出題） */
+  requeueWrong = false,
+  /** 同じ問題を再出題する上限（無限ループを防ぐ） */
+  requeueLimit = 1,
 }) {
   if (!Array.isArray(bank) || bank.length === 0) {
     throw new Error('問題データが空です');
@@ -110,6 +118,7 @@ export function createGame({
 
   const modeDef = modeOf(mode);
   const limitSeconds = questionSeconds ?? modeDef.questionSeconds;
+  const isUntimed = untimed === true || modeDef.untimed === true || modeDef.kind === 'review';
 
   const state = {
     status: 'idle',
@@ -139,10 +148,21 @@ export function createGame({
     seenIds: [],
     /** カテゴリ別の正誤（#16 結果画面） */
     byCategory: {},
+    /** 構文タグ別の正誤（#27 苦手分析） */
+    bySyntaxTag: {},
+    /** 時間制限なし（#27） */
+    untimed: isUntimed,
+    /** 有限キュー（#27 復習） */
+    finite,
+    requeueWrong,
+    requeueLimit,
+    /** 問題ごとの再出題回数 */
+    requeueCounts: {},
   };
 
   function remainingQuestionMs() {
     if (state.phase !== 'answering') return 0;
+    if (state.untimed) return state.questionLimitMs;
     return Math.max(0, state.questionDeadline - now());
   }
 
@@ -151,6 +171,7 @@ export function createGame({
    * 正誤表示中はタイマーが止まっているので、停止開始時刻を基準にする（#7）。
    */
   function remainingSessionMs() {
+    if (state.untimed) return config.timeAttackSeconds * 1000;
     if (state.status === 'idle') return config.timeAttackSeconds * 1000;
     const reference = state.phase === 'revealed' && state.revealStartedAt !== null
       ? state.revealStartedAt
@@ -158,9 +179,13 @@ export function createGame({
     return Math.max(0, state.endsAt - reference);
   }
 
-  /** 次の問題を取り出す。尽きたら先頭へ戻る */
+  /** 次の問題を取り出す。尽きたら先頭へ戻る（有限キューは終了） */
   function nextQuestion() {
     if (state.queueIndex >= state.queue.length) {
+      if (state.finite) {
+        finish();
+        return null;
+      }
       state.queue = buildQueue(bank, rng, { recentIds: state.seenIds.slice(-10) });
       state.queueIndex = 0;
     }
@@ -182,12 +207,30 @@ export function createGame({
     state.lastEvent = { type: 'finish' };
   }
 
+  /** 学習モードをユーザー操作で終える（#27） */
+  function endSession() {
+    if (state.status !== 'playing') return view();
+    finish();
+    return view();
+  }
+
+  /** 構文タグごとの正答率を集計する（#27） */
+  function recordSyntaxTags(gameState, question, isCorrect) {
+    const tags = question.syntaxTags?.length ? question.syntaxTags : [question.category ?? question.mode];
+    for (const tag of tags) {
+      gameState.bySyntaxTag[tag] ??= { correct: 0, total: 0 };
+      gameState.bySyntaxTag[tag].total += 1;
+      if (isCorrect) gameState.bySyntaxTag[tag].correct += 1;
+    }
+  }
+
   /**
    * セッション全体の時間切れを反映する。
    * 正誤表示中（revealed）はタイマーが止まっているので終了させない（#7）。
    */
   function expireIfNeeded() {
     if (state.status !== 'playing') return false;
+    if (state.untimed) return false;
     if (state.phase === 'revealed') return false;
     if (now() >= state.endsAt) {
       finish();
@@ -207,13 +250,16 @@ export function createGame({
     state.startedAt = now();
     state.endsAt = state.startedAt + config.timeAttackSeconds * 1000;
     state.questionLimitMs = limitSeconds * 1000;
-    state.queue = buildQueue(bank, rng, { recentIds });
+    state.queue = state.finite ? [...bank] : buildQueue(bank, rng, { recentIds });
     state.queueIndex = 0;
     state.seenIds = [];
     state.byCategory = {};
+    state.bySyntaxTag = {};
+    state.requeueCounts = {};
     state.pausedMs = 0;
     state.lastEvent = { type: 'start' };
-    nextQuestion();
+    const question = nextQuestion();
+    if (!question) return view();
     return view();
   }
 
@@ -250,7 +296,7 @@ export function createGame({
     if (state.revealStartedAt === null) return;
     const paused = now() - state.revealStartedAt;
     state.pausedMs += paused;
-    state.endsAt += paused;
+    if (!state.untimed) state.endsAt += paused;
     state.revealStartedAt = null;
   }
 
@@ -260,13 +306,13 @@ export function createGame({
 
     const question = state.question;
     const remainingMs = remainingQuestionMs();
-    if (remainingMs <= 0) return timeout();
+    if (!state.untimed && remainingMs <= 0) return timeout();
 
     const isCorrect = choiceId === question.correct.id;
     const outcome = isCorrect ? 'correct' : 'incorrect';
     const gained = scoreForAnswer({
       outcome,
-      remainingMs,
+      remainingMs: state.untimed ? state.questionLimitMs : remainingMs,
       limitMs: state.questionLimitMs,
       streakBefore: state.streak,
     });
@@ -287,6 +333,17 @@ export function createGame({
     state.byCategory[category] ??= { correct: 0, total: 0 };
     state.byCategory[category].total += 1;
     if (isCorrect) state.byCategory[category].correct += 1;
+    recordSyntaxTags(state, question, isCorrect);
+
+    // 復習の再出題：誤答した問題をもう一度キューへ積む（#27）。
+    // 無限ループを避けるため、同じ問題の再出題は requeueLimit 回まで。
+    if (state.requeueWrong && !isCorrect) {
+      const count = state.requeueCounts[question.id] ?? 0;
+      if (count < state.requeueLimit) {
+        state.requeueCounts[question.id] = count + 1;
+        state.queue.push(question);
+      }
+    }
 
     enterReveal({
       outcome,
@@ -294,6 +351,7 @@ export function createGame({
       correctId: question.correct.id,
       gained,
       explanation: question.explanation,
+      explanationEn: question.explanationEn ?? null,
       /** 誤答時だけ、その選択肢だとどうなったかを見せる（#23） */
       wrongDetail: isCorrect ? null : buildWrongDetail(question, choiceId),
     });
@@ -310,9 +368,18 @@ export function createGame({
     state.misses += 1;
     state.streak = 0;
 
+    if (state.requeueWrong) {
+      const count = state.requeueCounts[question.id] ?? 0;
+      if (count < state.requeueLimit) {
+        state.requeueCounts[question.id] = count + 1;
+        state.queue.push(question);
+      }
+    }
+
     const category = question.category ?? 'Filter';
     state.byCategory[category] ??= { correct: 0, total: 0 };
     state.byCategory[category].total += 1;
+    recordSyntaxTags(state, question, false);
 
     enterReveal({
       outcome: 'timeout',
@@ -320,6 +387,7 @@ export function createGame({
       correctId: question.correct.id,
       gained: { base: 0, speed: 0, streak: 0, total: 0 },
       explanation: question.explanation,
+      explanationEn: question.explanationEn ?? null,
     });
     state.lastEvent = { type: 'timeout' };
     expireIfNeeded();
@@ -334,12 +402,11 @@ export function createGame({
     nextQuestion();
     return view();
   }
-
   /** 経過時間を反映する */
   function tick() {
     if (state.status !== 'playing') return view();
     if (expireIfNeeded()) return view();
-    if (state.phase === 'answering' && remainingQuestionMs() <= 0) return timeout();
+    if (!state.untimed && state.phase === 'answering' && remainingQuestionMs() <= 0) return timeout();
     return view();
   }
 
@@ -354,6 +421,7 @@ export function createGame({
       phase: state.phase,
       mode: state.mode,
       modeName: modeDef.name,
+      untimed: state.untimed,
       score: state.score,
       correct: state.correct,
       misses: state.misses,
@@ -365,6 +433,7 @@ export function createGame({
       questionLimitMs: limitMs,
       remainingQuestionMs: remainingMs,
       potential: potentialScore(remainingMs, limitMs, state.streak),
+      queued: state.finite ? Math.max(0, state.queue.length - state.queueIndex) : null,
       question: question
         ? {
             id: question.id,
@@ -380,14 +449,35 @@ export function createGame({
             /** 段の数だけを渡す（段の中身は答えになるので渡さない） */
             stageCount: question.stageCount ?? 0,
             showBefore: question.showBefore ?? true,
+            /** 逆方向モードは SQL ラベルを問題文として見せる（#27） */
+            sql: question.sql ?? null,
+            syntaxTags: question.syntaxTags ?? [],
+            difficulty: question.difficulty ?? 2,
+            dialect: question.dialect ?? 'SQLite 3',
+            /** 逆方向モードは選択肢が「結果テーブル」なので、描画用の行を渡す */
+            reverseChoices: modeDef.kind === 'reverse' || question.mode === 'reverse',
+            sourceMode: question.sourceMode ?? question.mode,
+            sourceId: question.sourceId ?? null,
           }
         : null,
-      choices: state.choices,
+      choices: state.choices.map((choice) => {
+        const question = state.question;
+        if (!question) return choice;
+        if (question.mode === 'reverse') {
+          const preview = question.distractorPreviews?.[choice.id];
+          const isCorrect = choice.id === question.correct.id;
+          const rows = isCorrect ? question.after : preview?.rows ?? [];
+          const columns = isCorrect ? question.columns : preview?.columns ?? question.columns;
+          return { ...choice, rows, columns, isCorrect };
+        }
+        return choice;
+      }),
       reveal: state.reveal,
       byCategory: state.byCategory,
+      bySyntaxTag: state.bySyntaxTag,
       lastEvent: state.lastEvent,
     };
   }
 
-  return { start, answer, next, tick, view, timeout, mode: modeDef.id };
+  return { start, answer, next, tick, view, timeout, finish: endSession, mode: modeDef.id };
 }

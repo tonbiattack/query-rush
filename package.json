@@ -3,7 +3,7 @@
   "version": "0.3.0",
   "private": true,
   "type": "module",
-  "description": "絞り込み前後のテーブルを見て、どのWHEREでそうなったかを4択で当てるSQL認識ゲーム",
+  "description": "SQLの実行結果からどのクエリかを4択で当てるSQL認識ゲーム。全10モード・ユニーク182問（延べ537問）をSQLite 3で検証",
   "keywords": [
     "sql",
     "quiz",

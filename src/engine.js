@@ -1,5 +1,5 @@
 /**
- * SQLite 読み取り専用の実行基盤（Issue #2 / #9 / #13 / #14 / #15）。
+ * SQLite 読み取り専用の実行基盤（Issue #2 / #9 / #13 / #14 / #15 / #26）。
  *
  *  - 読み取り専用接続でSQLiteを開く
  *  - 式は安全なパーサー（src/sql.js）を通してから実行する
@@ -39,9 +39,16 @@ export function createDatabase(dbPath) {
   rmSync(dbPath, { force: true });
 
   const db = new DatabaseSync(dbPath);
+  const tables = new Map();
   for (const dataset of allDatasets()) {
+    tables.set(dataset.id, dataset);
+    for (const source of dataset.sourceTables ?? []) {
+      if (!tables.has(source.id)) tables.set(source.id, source);
+    }
+  }
+  for (const dataset of tables.values()) {
     const table = assertTableName(dataset.id);
-    const columns = dataset.columns;
+    const columns = dataset.columns.filter((column) => column !== 'id');
     const types = columns.map((column) => {
       const sample = dataset.rows.find((row) => row[column] !== null)?.[column];
       return typeof sample === 'number' ? 'INTEGER' : 'TEXT';
@@ -240,6 +247,171 @@ export function openEngine(dbPath) {
   }
 
   /**
+   * JOIN クエリを実行する（Issue #26）。
+   * 結合元テーブル・出力列・結合キー・追加条件をすべて検証してから SQL を組み立てる。
+   * @param {object} dataset
+   * @param {object} join {rightId,joinType,onLeft,onRight,onFilter,where}
+   */
+  function runJoin(dataset, join) {
+    const table = assertTableName(dataset.id);
+    const left = (dataset.sourceTables ?? []).find((t) => t.id === table);
+    const right = (dataset.sourceTables ?? []).find((t) => t.id === join.rightId);
+    if (!left || !right || left === right) {
+      return { ok: false, rows: [], columns: [], error: '結合元のテーブルが不正です', stages: [] };
+    }
+    const leftAlias = 'l';
+    const rightAlias = 'r';
+    const columns = dataset.afterColumns;
+    const joinType = join.joinType === 'left' ? 'LEFT' : join.joinType === 'inner' ? 'INNER' : null;
+    if (!joinType) {
+      return { ok: false, rows: [], columns: [], error: '結合の種類が不正です', stages: [] };
+    }
+    try {
+      if (!left.columns.includes(join.onLeft)) throw new Error(`許可されていない列です: ${join.onLeft}`);
+      if (!right.columns.includes(join.onRight)) throw new Error(`許可されていない列です: ${join.onRight}`);
+
+      const selectParts = [];
+      for (const entry of dataset.outputColumns ?? []) {
+        const source = entry.side === 'left' ? left : entry.side === 'right' ? right : null;
+        if (!source || !source.columns.includes(entry.column)) {
+          throw new Error(`許可されていない列です: ${entry.column}`);
+        }
+        const alias = entry.side === 'left' ? leftAlias : rightAlias;
+        selectParts.push(`${alias}.${entry.column} AS "${entry.as}"`);
+      }
+      if (selectParts.length === 0 || selectParts.length !== columns.length) {
+        throw new Error('出力する列の数が不正です');
+      }
+
+      let condition = `${leftAlias}.${join.onLeft} = ${rightAlias}.${join.onRight}`;
+      if (join.onFilter) {
+        const filter = join.onFilter;
+        const source = filter.side === 'left' ? left : filter.side === 'right' ? right : null;
+        if (!source || !source.columns.includes(filter.column) || filter.value === undefined) {
+          throw new Error('結合条件が不正です');
+        }
+        const alias = filter.side === 'left' ? leftAlias : rightAlias;
+        condition += ` AND ${alias}.${filter.column} = ${sqlLiteral(filter.value)}`;
+      }
+
+      let where = '';
+      if (join.where) {
+        const filter = join.where;
+        const source = filter.side === 'left' ? left : filter.side === 'right' ? right : null;
+        if (!source || !source.columns.includes(filter.column)) throw new Error('WHERE の条件が不正です');
+        const alias = filter.side === 'left' ? leftAlias : rightAlias;
+        if (filter.op === 'IS NULL') {
+          where = `WHERE ${alias}.${filter.column} IS NULL`;
+        } else if (filter.value !== undefined) {
+          const op = filter.op === 'IS NOT NULL' ? 'IS NOT NULL' : '=';
+          where =
+            op === 'IS NOT NULL'
+              ? `WHERE ${alias}.${filter.column} IS NOT NULL`
+              : `WHERE ${alias}.${filter.column} = ${sqlLiteral(filter.value)}`;
+        } else {
+          throw new Error('WHERE の条件が不正です');
+        }
+      }
+
+      const sql = [
+        `SELECT ${selectParts.join(', ')}`,
+        `FROM ${left.id} ${leftAlias} ${joinType} JOIN ${right.id} ${rightAlias} ON ${condition}`,
+        where,
+        `ORDER BY ${leftAlias}.id, ${rightAlias}.id`,
+      ]
+        .filter(Boolean)
+        .join(' ');
+      return runSelect(sql);
+    } catch (cause) {
+      return {
+        ok: false,
+        rows: [],
+        columns: [],
+        error: cause instanceof Error ? cause.message : String(cause),
+        durationMs: 0,
+        overBudget: false,
+        truncated: false,
+        stages: [],
+      };
+    }
+  }
+
+  /**
+   * ウィンドウ関数クエリを実行する（Issue #26）。
+   * 列名・関数名・フレーム指定は許可リストで検証し、SQL を組み立てる。
+   * @param {object} dataset
+   * @param {object} window {kind,fn,argument,partitionBy,sortBy,sortDir,tie,frame}
+   */
+  function runWindow(dataset, window) {
+    const table = assertTableName(dataset.id);
+    const allowedKind = /^(ROW_NUMBER|RANK|DENSE_RANK|LAG|SUM|COUNT|MAX)$/;
+    const functionName = window.fn ?? window.kind ?? 'ROW_NUMBER';
+    if (!allowedKind.test(functionName) || (window.kind && window.kind !== functionName)) {
+      return { ok: false, rows: [], columns: [], error: '許可されていないウィンドウ関数です', stages: [] };
+    }
+    const argument = window.argument ?? (functionName === 'COUNT' ? '*' : 'score');
+    if (argument !== '*' && !dataset.columns.includes(argument)) {
+      return { ok: false, rows: [], columns: [], error: `許可されていない列です: ${argument}`, stages: [] };
+    }
+    if (argument === '*' && functionName !== 'COUNT') {
+      return { ok: false, rows: [], columns: [], error: '許可されていない関数引数です', stages: [] };
+    }
+
+    const clauses = [];
+    try {
+      if (window.partitionBy) {
+        if (!dataset.columns.includes(window.partitionBy)) {
+          throw new Error(`許可されていない列です: ${window.partitionBy}`);
+        }
+        clauses.push(`PARTITION BY ${window.partitionBy}`);
+      }
+      if (window.sortBy) {
+        if (!dataset.columns.includes(window.sortBy)) {
+          throw new Error(`許可されていない列です: ${window.sortBy}`);
+        }
+        const direction = window.sortDir === 'ASC' ? 'ASC' : 'DESC';
+        if (window.tie && window.sortBy === 'score') {
+          clauses.push(`ORDER BY ${window.sortBy} ${direction}, id`);
+        } else {
+          clauses.push(`ORDER BY ${window.sortBy} ${direction}`);
+        }
+      }
+      if (window.frame) {
+        const frame = String(window.frame);
+        const allowedFrame =
+          /^ROWS BETWEEN (UNBOUNDED PRECEDING|CURRENT ROW) AND (UNBOUNDED PRECEDING|CURRENT ROW|UNBOUNDED FOLLOWING)$/.test(frame) ||
+          /^RANGE BETWEEN (UNBOUNDED PRECEDING|CURRENT ROW) AND (UNBOUNDED PRECEDING|CURRENT ROW|UNBOUNDED FOLLOWING)$/.test(frame);
+        if (!allowedFrame) throw new Error('許可されていないフレーム指定です');
+        clauses.push(frame);
+      }
+      const over = clauses.length > 0 ? `OVER (${clauses.join(' ')})` : 'OVER ()';
+      const call = ['ROW_NUMBER', 'RANK', 'DENSE_RANK'].includes(functionName)
+        ? `${functionName}()`
+        : `${functionName}(${argument})`;
+      const sql = `SELECT name, dept, score, ${call} ${over} AS rnk FROM ${table} ORDER BY dept, id`;
+      return runSelect(sql);
+    } catch (cause) {
+      return {
+        ok: false,
+        rows: [],
+        columns: [],
+        error: cause instanceof Error ? cause.message : String(cause),
+        durationMs: 0,
+        overBudget: false,
+        truncated: false,
+        stages: [],
+      };
+    }
+  }
+
+  /** 文字列リテラル（単純値のみ許可） */
+  function sqlLiteral(value) {
+    const text = String(value).replace(/'/g, "''");
+    if (!/^[^\u0000-\u001f;]*$/.test(text)) throw new Error('値が不正です');
+    return `'${text}'`;
+  }
+
+  /**
    * 前後テーブルの差分。ハイライト表示に使う。
    * kept … 絞り込み後にも残った行の id
    * removed … 消えた行の id
@@ -258,7 +430,7 @@ export function openEngine(dbPath) {
     db.close();
   }
 
-  return { baseRows, runWhere, runAggregate, runPipeline, runSelect, diffRows, close, dbPath };
+  return { baseRows, runWhere, runAggregate, runPipeline, runJoin, runWindow, runSelect, diffRows, close, dbPath };
 }
 
 /** 結果行の同一性を判定する署名（列と値の両方を見る） */

@@ -1,8 +1,8 @@
 # QUERY RUSH
 
-**絞り込み前後のテーブルを見て、どの `WHERE` でそうなったかを4択で当てるSQL認識ゲーム。**
+**SQL の実行結果を見て、どのクエリ・条件・JOIN・ウィンドウ関数がその結果を生んだかを4択で当てる SQL 認識ゲーム。**
 
-クエリを書くのではなく、データの変化を読んで選ぶ。1問5秒、60秒で何問正解できるかを競います。
+クエリを書くのではなく、データの変化を読んで選ぶ。60秒タイムアタックで何問正解できるかを競い、誤答の復習や時間無制限の学習もできます。日本語 / English 表示に対応。
 
 [![CI](https://github.com/tonbiattack/query-rush/actions/workflows/deploy-pages.yml/badge.svg)](https://github.com/tonbiattack/query-rush/actions/workflows/deploy-pages.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
@@ -38,11 +38,13 @@ SQLの学習というと「正しいクエリを書く」形式になりがち�
 ## 特徴
 
 - **書かない、選ぶだけ** — キーボード入力はゼロ。4択をタップするか数字キー `1`〜`4` を押すだけ
-- **6つのモード** — `WHERE` の基本から、`CASE`、集計、CTEまで段階的に学べる
-- **320問を自動検証** — 全問が「4択のうち正解でだけその結果になる」ことをSQLite実行で機械的に確認済み
-- **間違いに寛容** — 正誤表示中はタイマーが止まり、1行解説を読んでから次へ進める。ミスしてもゲームは止まらない
+- **10のモード** — `WHERE` の基本から `CASE`、集計、CTE、JOIN、ウィンドウ関数、逆方向問題（SQL→結果）、誤答復習まで学べる
+- **ユニーク182問（延べ537問）を自動検証** — 全問が「4択のうち正解でだけその結果になる」ことを SQLite 3 実行で機械的に確認済み
+- **間違いに寛容** — 正誤表示中はタイマーが止まり、1行解説を読んでから次へ進める。ミスしてもゲームは止まらず、誤答は復習に回せる
 - **スコアが生きている** — 「いま正解したら何点か」が残り時間とともに減る。速く押すか、確かめてから押すかの判断が生まれる
 - **データ側の罠で難しくする** — 選択肢や行数を増やさず、似た列名・NULL・重複行で判断を難しくする
+- **学習を記録** — 誤答の復習、時間無制限モード、構文タグ別の正答率（苦手分野）、履歴を端末内に保存（リセット可能）
+- **日英対応** — UI・解説を日本語 / English で切り替え。SQL の識別子や正解判定は翻訳しない
 - **オフラインで動く** — サーバー不要。GitHub Pages の静的サイトとして配信
 
 ## モード
@@ -53,17 +55,26 @@ SQLの学習というと「正しいクエリを書く」形式になりがち�
 | **Advanced** | `AND` / `OR` / `IN` / `BETWEEN` / `LIKE` / NULL の三値論理 | 8秒 | 18 |
 | **Logic Rush** | `CASE` / `COALESCE` / `NULLIF` / `EXISTS` の評価結果 | 8秒 | 17 |
 | **Aggregate Rush** | `GROUP BY` / `HAVING` / 集計関数の結果 | 8秒 | 30 |
-| **Pipeline Rush** | CTE（`WITH`）を段階的に追う | 15秒 | 30 |
-| **Master Rush** | 全カテゴリ混合 | 8秒 | 160 |
+| **Pipeline Rush** | CTE（`WITH`）・JOIN を段階的に追う | 15秒 | 30 |
+| **Join Rush** | `INNER JOIN` / `LEFT JOIN` で行がどう変わるか（NULL・重複に注意） | 12秒 | 12 |
+| **Window Rush** | `ROW_NUMBER` / `RANK` / `LAG` / `SUM OVER` / `PARTITION BY` / フレーム | 12秒 | 10 |
+| **Reverse Rush** | SQL を見て、結果の表を4択から当てる逆方向問題 | 12秒 | 173 |
+| **Master Rush** | 全カテゴリ混合 | 8秒 | 182 |
+| **Review** | 間違えた問題を時間制限なしで復習（端末に保存した誤答から出題） | なし | 最大300 |
 
-制限時間は開始画面で 3／5／8／15 秒から選べます。スコアはモードと制限時間の組み合わせごとに分けて記録します。
+- **ユニーク問題数: 182問**（Filter〜Window の元問題）／**延べ 537問**（Reverse 173問・Master 182問を含む、時間制限ありの全モード合計）
+- Reverse は元問題から派生した逆方向問題で、既存問題と重複する内容は「SQLを読んで結果を選ぶ」という問い方の差分があります
+- 制限時間は開始画面で 3／5／8／15 秒（モード既定値を含む）から選べ、**時間制限なし**の練習トグルもあります
+- スコアはモードと制限時間（または時間無制限）の組み合わせごとに分けて記録します
+- SQL の実行環境は **SQLite 3** です。PostgreSQL / MySQL 固有の構文は扱いません（各問題に方言を表示）
+- Review はローカル保存の誤答 ID から出題し、誤答は最大1回まで再出題します（正解すると復習対象から外れます）
 
 ## 遊び方
 
 1. 上段に「絞り込み前」と「絞り込み後」のテーブルが出る（最大8行。消える行は打ち消し線、残る行はハイライト）
 2. 下段の固定4択から、その変化を起こした条件を選ぶ
-3. 正誤表示中はタイマーが止まり、1行だけ解説が出る。正解でも不正解でも「次へ」で進む
-4. 60秒タイムアタックで、スコア・正解数・最大ストリークを競う
+3. 正誤表示中はタイマーが止まり、1行解説が出る（構文タグ・難易度も表示）。正解でも不正解でも「次へ」で進む。English では英語解説が出る
+4. 60秒タイムアタックで、スコア・正解数・最大ストリークを競う。時間無制限では「終了」で結果へ進む
 
 ### 操作
 
@@ -121,8 +132,8 @@ npm run preview  # → http://127.0.0.1:4174
 | コマンド | 内容 |
 | --- | --- |
 | `npm start` | サーバーモードで起動（ポート4173） |
-| `npm test` | ユニットテスト（104件） |
-| `npm run check:questions` | 問題データの検証（320問） |
+| `npm test` | ユニットテスト（151件以上） |
+| `npm run check:questions` | 問題データの検証（延べ537問・集計と表示の整合も確認） |
 | `npm run build` | 静的サイトを `dist/` へ出力 |
 | `npm run preview` | 静的ビルドをプレビュー（ポート4174） |
 
@@ -135,8 +146,9 @@ npm run preview  # → http://127.0.0.1:4174
 3. **行数** — 表示は最大8行に収まる
 4. **変化** — 行が実際に減っている
 5. **コスト** — 100ms / 100行を超えない
+6. **メタ情報** — 構文タグ・難易度・方言（SQLite 3）・日英解説が付いている
 
-問題データを追加・変更したら必ず通してください。CIでも同じ検証を実行しています。
+`npm run check:questions` は問題数の集計（ユニーク182問 / 延べ537問）と、README・仕様書・公開サイト・翻訳辞書・package.json の表示が一致しているかも確認します。問題データを追加・変更したら必ず通してください。CIでも同じ検証を実行しています。
 
 ### 構成
 
@@ -146,22 +158,25 @@ src/
   data.js       テーブルと候補（罠を仕込んだ素材）
   sql.js        安全なSQL式パーサー（字句解析→構文解析→AST検証→再生成）
   engine.js     SQLite読み取り専用の実行基盤（WHERE/集計/パイプライン）
-  modes.js      モード定義
+  modes.js      モード定義（10モード）
+  meta.js       構文タグ・難易度・逆方向問題・英語解説の生成
+  stats.js      問題数の集計（ユニーク / 延べ）と検証
   questions.js  問題生成と一意性検証
-  game.js       コアループ（4択／スコア減衰／ストリーク／60秒／タイマー停止）
+  game.js       コアループ（4択／スコア減衰／ストリーク／60秒／タイマー停止／時間無制限・復習キュー）
   server.js     静的配信とJSON API
 public/
-  index.html    4択UI
+  index.html    4択UI（ホーム・プレイ・結果の3画面、日英切替）
   styles.css
   app.js        クライアント（サーバー／スタティック両対応）
   engine.js     ブラウザ側のゲームエンジン（スタティックモード用）
   format.js     選択肢ラベルの整形（長いSQLを句の区切りで改行）
-  records.js    自己ベスト・履歴（localStorage）
+  records.js    自己ベスト・履歴・誤答復習・苦手分析・言語設定（localStorage）
+  i18n.js       日本語 / English 辞書と翻訳ヘルパー
 scripts/
   check-questions.js  問題データの検証
   build-static.js     静的ビルド
   preview-static.js   静的ビルドのプレビュー
-test/           ユニットテスト
+test/           ユニットテスト（records / i18n / stats を含む）
 docs/SPEC.md    仕様書
 ```
 
@@ -194,6 +209,24 @@ Issue・Pull Request を歓迎します。詳しくは [CONTRIBUTING.md](CONTRIB
 - バグ報告・機能提案は [Issues](https://github.com/tonbiattack/query-rush/issues) へ
 - 問題データの追加は `src/data.js` に素材を足すだけで、生成と検証は自動です
 - セキュリティ上の問題は公開Issueではなく、リポジトリの Security タブから非公開で報告してください
+
+## English
+
+QUERY RUSH is a SQL recognition game: read the table before/after filtering, or a SQL statement, and pick the matching result or query from four choices. It has 10 modes (Filter, Advanced, Logic, Aggregate, Pipeline, Join, Window, Reverse, Master, Review), 182 unique questions (537 across timed modes), verified with SQLite 3. Switch the UI and explanations to English with the button in the header; your language choice is saved. Scores, missed-question review, weak-tag analytics and history stay in localStorage and can be reset from home.
+
+- Play: https://tonbiattack.github.io/query-rush/
+- Source / issues: https://github.com/tonbiattack/query-rush
+
+## 関連作品
+
+- [ポートフォリオ](https://tonbiattack.github.io/)
+- [GitHub](https://github.com/tonbiattack)
+- [Type Duel](https://tonbiattack.github.io/type-duel/) — TypeScript 型パズル
+- [Algo Patterns](https://tonbiattack.github.io/algo-patterns/) — アルゴリズム図鑑
+- [SQL Detective](https://github.com/tonbiattack/sql-detective) — SQL 探偵推理ゲーム
+- [Security Visualizer](https://tonbiattack.github.io/security-visualizer/) — セキュリティ図解教材
+- [UI Rush](https://tonbiattack.github.io/ui-rush/) — UI 4択クイズ
+- [Type Rush](https://tonbiattack.github.io/type-rush/) — タイピングゲーム
 
 ## ライセンス
 

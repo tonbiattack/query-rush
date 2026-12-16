@@ -15,6 +15,7 @@ import { createDatabase, openEngine } from './engine.js';
 import { createGame } from './game.js';
 import { DEFAULT_MODE, MODES, isModeId, modeList } from './modes.js';
 import { buildQuestionBank } from './questions.js';
+import { computeStats } from './stats.js';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const PUBLIC_DIR = join(ROOT, 'public');
@@ -36,6 +37,15 @@ export function createApp({ dbPath } = {}) {
 
   const totalQuestions = Object.values(bank).reduce((sum, list) => sum + list.length, 0);
   if (totalQuestions === 0) throw new Error('問題を1問も生成できませんでした');
+  const stats = computeStats(bank);
+
+  // 復習用に、全モード（Master の重複を除く）の問題をIDで引けるようにする
+  const questionsById = new Map();
+  for (const list of Object.values(bank)) {
+    for (const question of list) {
+      if (!questionsById.has(question.id)) questionsById.set(question.id, question);
+    }
+  }
 
   let game = createGame({ bank: bank[DEFAULT_MODE], mode: DEFAULT_MODE });
   let recentIds = [];
@@ -57,18 +67,39 @@ export function createApp({ dbPath } = {}) {
         name: mode.name,
         short: mode.short,
         description: mode.description,
+        descriptionEn: mode.descriptionEn ?? mode.description,
         questionSeconds: mode.questionSeconds,
         tone: mode.tone,
+        kind: mode.kind,
+        untimed: mode.untimed === true,
         questionCount: bank[mode.id]?.length ?? 0,
       })),
       questionCount: totalQuestions,
+      stats,
       state: game.view(),
     }),
+    // 復習（#27）とサーバーモードの逆方向問題で、IDから問題を引けるようにする。
+    // bootstrap に全問題を入れると初回表示が重くなるので別ルートに分ける
+    'GET /api/questions': () => ({ questions: { all: [...questionsById.values()] } }),
     'POST /api/start': (body) => {
       const modeId = isModeId(body.mode) ? body.mode : DEFAULT_MODE;
-      const modeBank = bank[modeId];
-      if (!modeBank || modeBank.length === 0) {
-        throw new Error(`モード ${modeId} の問題がありません`);
+      let modeBank;
+      let options = { untimed: body.untimed === true };
+      if (modeId === 'review') {
+        const ids = Array.isArray(body.questionIds)
+          ? body.questionIds.filter((id) => typeof id === 'string')
+          : [];
+        modeBank = [...new Set(ids)].map((id) => questionsById.get(id)).filter(Boolean);
+        if (modeBank.length === 0) {
+          throw new Error('復習する誤答がありません');
+        }
+        // 復習は時間制限なし・有限キュー・誤答の再出題つき（Issue #27）
+        options = { untimed: true, finite: true, requeueWrong: true, requeueLimit: 1 };
+      } else {
+        modeBank = bank[modeId];
+        if (!modeBank || modeBank.length === 0) {
+          throw new Error(`モード ${modeId} の問題がありません`);
+        }
       }
       const seconds = Number(body.questionSeconds);
       const allowed = Number.isFinite(seconds) && seconds > 0 ? seconds : undefined;
@@ -77,6 +108,7 @@ export function createApp({ dbPath } = {}) {
         mode: modeId,
         questionSeconds: allowed,
         recentIds,
+        ...options,
       });
       return game.start();
     },
@@ -88,15 +120,16 @@ export function createApp({ dbPath } = {}) {
       return view;
     },
     'POST /api/tick': () => game.tick(),
+    'POST /api/finish': () => game.finish(),
     'GET /api/state': () => game.view(),
   };
 
-  async function readBody(req) {
+  async function readBody(req, limit = 4096) {
     const chunks = [];
     let size = 0;
     for await (const chunk of req) {
       size += chunk.length;
-      if (size > 4096) throw new Error('request too large');
+      if (size > limit) throw new Error('request too large');
       chunks.push(chunk);
     }
     if (chunks.length === 0) return {};
@@ -149,7 +182,9 @@ export function createApp({ dbPath } = {}) {
 
     if (handler) {
       try {
-        const body = req.method === 'POST' ? await readBody(req) : {};
+        // 復習の誤答ID一覧は長くなるので /api/start だけ上限を広げる（最大300件）
+        const limit = url.pathname === '/api/start' ? 65536 : 4096;
+        const body = req.method === 'POST' ? await readBody(req, limit) : {};
         const payload = handler(body);
         res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify(payload));
