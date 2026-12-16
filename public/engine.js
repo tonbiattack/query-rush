@@ -76,10 +76,23 @@ function buildChoices(question, rng) {
 /**
  * ゲームを作る。サーバー版と同じ状態機械。
  */
-export function createGame({ bank, mode, questionSeconds, config, rng = Math.random, now = () => Date.now(), recentIds = [] }) {
+export function createGame({
+  bank,
+  mode,
+  questionSeconds,
+  config,
+  rng = Math.random,
+  now = () => Date.now(),
+  recentIds = [],
+  untimed = false,
+  finite = false,
+  requeueWrong = false,
+  requeueLimit = 1,
+}) {
   if (!Array.isArray(bank) || bank.length === 0) throw new Error('問題データが空です');
 
   const limitSeconds = questionSeconds ?? 5;
+  const isUntimed = untimed === true || mode === 'review';
 
   const state = {
     status: 'idle',
@@ -105,14 +118,22 @@ export function createGame({ bank, mode, questionSeconds, config, rng = Math.ran
     pausedMs: 0,
     seenIds: [],
     byCategory: {},
+    bySyntaxTag: {},
+    untimed: isUntimed,
+    finite,
+    requeueWrong,
+    requeueLimit,
+    requeueCounts: {},
   };
 
   function remainingQuestionMs() {
     if (state.phase !== 'answering') return 0;
+    if (state.untimed) return state.questionLimitMs;
     return Math.max(0, state.questionDeadline - now());
   }
 
   function remainingSessionMs() {
+    if (state.untimed) return config.timeAttackSeconds * 1000;
     if (state.status === 'idle') return config.timeAttackSeconds * 1000;
     const reference = state.phase === 'revealed' && state.revealStartedAt !== null
       ? state.revealStartedAt
@@ -122,6 +143,10 @@ export function createGame({ bank, mode, questionSeconds, config, rng = Math.ran
 
   function nextQuestion() {
     if (state.queueIndex >= state.queue.length) {
+      if (state.finite) {
+        finish();
+        return null;
+      }
       state.queue = buildQueue(bank, rng, { recentIds: state.seenIds.slice(-10) });
       state.queueIndex = 0;
     }
@@ -143,9 +168,26 @@ export function createGame({ bank, mode, questionSeconds, config, rng = Math.ran
     state.lastEvent = { type: 'finish' };
   }
 
+  /** 学習モードをユーザー操作で終える（#27） */
+  function endSession() {
+    if (state.status !== 'playing') return view();
+    finish();
+    return view();
+  }
+
+  function recordSyntaxTags(gameState, question, isCorrect) {
+    const tags = question.syntaxTags?.length ? question.syntaxTags : [question.category ?? question.mode];
+    for (const tag of tags) {
+      gameState.bySyntaxTag[tag] ??= { correct: 0, total: 0 };
+      gameState.bySyntaxTag[tag].total += 1;
+      if (isCorrect) gameState.bySyntaxTag[tag].correct += 1;
+    }
+  }
+
   /** 正誤表示中はセッションを終了させない（#7） */
   function expireIfNeeded() {
     if (state.status !== 'playing') return false;
+    if (state.untimed) return false;
     if (state.phase === 'revealed') return false;
     if (now() >= state.endsAt) {
       finish();
@@ -165,10 +207,12 @@ export function createGame({ bank, mode, questionSeconds, config, rng = Math.ran
     state.startedAt = now();
     state.endsAt = state.startedAt + config.timeAttackSeconds * 1000;
     state.questionLimitMs = limitSeconds * 1000;
-    state.queue = buildQueue(bank, rng, { recentIds });
+    state.queue = state.finite ? [...bank] : buildQueue(bank, rng, { recentIds });
     state.queueIndex = 0;
     state.seenIds = [];
     state.byCategory = {};
+    state.bySyntaxTag = {};
+    state.requeueCounts = {};
     state.pausedMs = 0;
     state.lastEvent = { type: 'start' };
     nextQuestion();
@@ -204,7 +248,7 @@ export function createGame({ bank, mode, questionSeconds, config, rng = Math.ran
     if (state.revealStartedAt === null) return;
     const paused = now() - state.revealStartedAt;
     state.pausedMs += paused;
-    state.endsAt += paused;
+    if (!state.untimed) state.endsAt += paused;
     state.revealStartedAt = null;
   }
 
@@ -214,13 +258,13 @@ export function createGame({ bank, mode, questionSeconds, config, rng = Math.ran
 
     const question = state.question;
     const remainingMs = remainingQuestionMs();
-    if (remainingMs <= 0) return timeout();
+    if (!state.untimed && remainingMs <= 0) return timeout();
 
     const isCorrect = choiceId === question.correct.id;
     const outcome = isCorrect ? 'correct' : 'incorrect';
     const gained = scoreForAnswer({
       outcome,
-      remainingMs,
+      remainingMs: state.untimed ? state.questionLimitMs : remainingMs,
       limitMs: state.questionLimitMs,
       streakBefore: state.streak,
       config,
@@ -237,10 +281,19 @@ export function createGame({ bank, mode, questionSeconds, config, rng = Math.ran
       state.streak = 0;
     }
 
+    if (state.requeueWrong && !isCorrect) {
+      const count = state.requeueCounts[question.id] ?? 0;
+      if (count < state.requeueLimit) {
+        state.requeueCounts[question.id] = count + 1;
+        state.queue.push(question);
+      }
+    }
+
     const category = question.category ?? 'Filter';
     state.byCategory[category] ??= { correct: 0, total: 0 };
     state.byCategory[category].total += 1;
     if (isCorrect) state.byCategory[category].correct += 1;
+    recordSyntaxTags(state, question, isCorrect);
 
     enterReveal({
       outcome,
@@ -248,6 +301,7 @@ export function createGame({ bank, mode, questionSeconds, config, rng = Math.ran
       correctId: question.correct.id,
       gained,
       explanation: question.explanation,
+      explanationEn: question.explanationEn ?? null,
       /** 誤答時だけ、その選択肢だとどうなったかを見せる（#23） */
       wrongDetail: isCorrect ? null : buildWrongDetail(question, choiceId),
     });
@@ -263,9 +317,18 @@ export function createGame({ bank, mode, questionSeconds, config, rng = Math.ran
     state.misses += 1;
     state.streak = 0;
 
+    if (state.requeueWrong) {
+      const count = state.requeueCounts[question.id] ?? 0;
+      if (count < state.requeueLimit) {
+        state.requeueCounts[question.id] = count + 1;
+        state.queue.push(question);
+      }
+    }
+
     const category = question.category ?? 'Filter';
     state.byCategory[category] ??= { correct: 0, total: 0 };
     state.byCategory[category].total += 1;
+    recordSyntaxTags(state, question, false);
 
     enterReveal({
       outcome: 'timeout',
@@ -273,6 +336,7 @@ export function createGame({ bank, mode, questionSeconds, config, rng = Math.ran
       correctId: question.correct.id,
       gained: { base: 0, speed: 0, streak: 0, total: 0 },
       explanation: question.explanation,
+      explanationEn: question.explanationEn ?? null,
     });
     state.lastEvent = { type: 'timeout' };
     expireIfNeeded();
@@ -290,7 +354,7 @@ export function createGame({ bank, mode, questionSeconds, config, rng = Math.ran
   function tick() {
     if (state.status !== 'playing') return view();
     if (expireIfNeeded()) return view();
-    if (state.phase === 'answering' && remainingQuestionMs() <= 0) return timeout();
+    if (!state.untimed && state.phase === 'answering' && remainingQuestionMs() <= 0) return timeout();
     return view();
   }
 
@@ -304,6 +368,7 @@ export function createGame({ bank, mode, questionSeconds, config, rng = Math.ran
       status: state.status,
       phase: state.phase,
       mode: state.mode,
+      untimed: state.untimed,
       score: state.score,
       correct: state.correct,
       misses: state.misses,
@@ -315,6 +380,7 @@ export function createGame({ bank, mode, questionSeconds, config, rng = Math.ran
       questionLimitMs: limitMs,
       remainingQuestionMs: remainingMs,
       potential: potentialScore(remainingMs, limitMs, state.streak, config),
+      queued: state.finite ? Math.max(0, state.queue.length - state.queueIndex) : null,
       question: question
         ? {
             id: question.id,
@@ -329,14 +395,33 @@ export function createGame({ bank, mode, questionSeconds, config, rng = Math.ran
             /** 段の数だけを渡す（段の中身は答えになるので渡さない） */
             stageCount: question.stageCount ?? 0,
             showBefore: question.showBefore ?? true,
+            sql: question.sql ?? null,
+            syntaxTags: question.syntaxTags ?? [],
+            difficulty: question.difficulty ?? 2,
+            dialect: question.dialect ?? 'SQLite 3',
+            reverseChoices: question.mode === 'reverse',
+            sourceMode: question.sourceMode ?? question.mode,
+            sourceId: question.sourceId ?? null,
           }
         : null,
-      choices: state.choices,
+      choices: state.choices.map((choice) => {
+        const question = state.question;
+        if (!question) return choice;
+        if (question.mode === 'reverse') {
+          const preview = question.distractorPreviews?.[choice.id];
+          const isCorrect = choice.id === question.correct.id;
+          const rows = isCorrect ? question.after : preview?.rows ?? [];
+          const columns = isCorrect ? question.columns : preview?.columns ?? question.columns;
+          return { ...choice, rows, columns, isCorrect };
+        }
+        return choice;
+      }),
       reveal: state.reveal,
       byCategory: state.byCategory,
+      bySyntaxTag: state.bySyntaxTag,
       lastEvent: state.lastEvent,
     };
   }
 
-  return { start, answer, next, tick, view, timeout, mode };
+  return { start, answer, next, tick, view, timeout, finish: endSession, mode };
 }

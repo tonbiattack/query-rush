@@ -26,6 +26,7 @@
   --wasabi-deep: #5f7a2c;
   --ochre: #d3a24a;
   --shari: #e8e2d2;
+  --plum: #a583b8;
 
   --font-ui: "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Yu Gothic", Meiryo, system-ui, sans-serif;
   --font-display: "Hiragino Mincho ProN", "Yu Mincho", "MS PMincho", "Noto Serif JP", serif;
@@ -1024,6 +1025,466 @@ body {
   outline-offset: 2px;
 }
 
+/* ── ヘッダー（Issue #28） ──────────────────────────── */
+
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 2px;
+}
+
+.brand-btn {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+}
+
+.brand-btn:focus-visible,
+.nav-btn:focus-visible,
+.related-link:focus-visible,
+.start-btn:focus-visible,
+.toggle input:focus-visible {
+  outline: 2px solid var(--wasabi);
+  outline-offset: 2px;
+}
+
+.nav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.nav-btn {
+  border: 1px solid #ffffff1f;
+  border-radius: 99px;
+  background: #ffffff08;
+  padding: 4px 12px;
+  color: var(--washi-dim);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color 90ms ease, color 90ms ease, background-color 90ms ease;
+}
+
+.nav-btn:hover {
+  border-color: #ffffff3d;
+  color: var(--washi);
+  background: #ffffff12;
+}
+
+.screen[hidden] {
+  display: none !important;
+}
+
+.home {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+  overflow: auto;
+  min-height: 0;
+  padding-bottom: 40px;
+  scrollbar-width: thin;
+}
+
+.home-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.home-title {
+  margin: 0 0 8px;
+  font-family: var(--font-display);
+  font-size: clamp(30px, 5.2vw, 50px);
+  font-weight: 600;
+  line-height: 1.18;
+  letter-spacing: 0.01em;
+}
+
+.home-lead {
+  margin: 0 0 10px;
+  max-width: 62ch;
+  font-size: 13.5px;
+  line-height: 1.75;
+  color: var(--washi-dim);
+}
+
+.home-meta,
+.home-dialect {
+  margin: 0 0 10px;
+  font-size: 12px;
+  color: var(--washi-faint);
+}
+
+.home-dialect {
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.section-title {
+  margin: 14px 0 8px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  color: var(--washi-faint);
+}
+
+.home-modes {
+  margin-bottom: 4px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.setup {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 10px 0 18px;
+  padding: 14px 16px;
+  border: 1px solid #ffffff14;
+  border-radius: var(--radius);
+  background: #00000030;
+}
+
+.setup-selected {
+  margin: 0;
+  font-size: 13px;
+  color: var(--washi-dim);
+}
+
+.setup-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.setup-row[hidden] {
+  display: none;
+}
+
+.setup-label {
+  min-width: 110px;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: var(--washi-faint);
+}
+
+.setup .limit-picker {
+  margin: 0;
+}
+
+.toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--washi-dim);
+  cursor: pointer;
+}
+
+.toggle[hidden] {
+  display: none;
+}
+
+.toggle input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--wasabi);
+  cursor: pointer;
+}
+
+.setup-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.setup-hint {
+  font-size: 11.5px;
+  color: var(--washi-faint);
+}
+
+.btn.small,
+.btn-ghost.small {
+  height: 30px;
+  padding: 0 12px;
+  font-size: 11.5px;
+}
+
+.btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.home-panels {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 6px;
+}
+
+.home-panel h2 {
+  margin: 0 0 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  color: var(--washi-faint);
+}
+
+.home-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+  line-height: 1.9;
+  color: var(--washi-dim);
+}
+
+.home-empty {
+  margin: 0;
+  font-size: 12px;
+  color: var(--washi-faint);
+}
+
+.site-footer {
+  margin-top: auto;
+  padding-top: 18px;
+  border-top: 1px solid #ffffff14;
+}
+
+.related-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.related-link {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 9px 11px;
+  border: 1px solid #ffffff14;
+  border-radius: var(--radius);
+  background: #ffffff06;
+  color: var(--washi-dim);
+  text-decoration: none;
+  transition: border-color 90ms ease, background-color 90ms ease;
+}
+
+.related-link:hover {
+  border-color: #ffffff3d;
+  background: #ffffff0f;
+  color: var(--washi);
+}
+
+.related-name {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.related-desc {
+  font-size: 11px;
+  color: var(--washi-faint);
+}
+
+/* ── プレイ画面の追加分（Issue #26 / #27） ─────────── */
+
+.queued-badge {
+  padding: 2px 9px;
+  border-radius: 99px;
+  background: #ffffff12;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--washi-dim);
+}
+
+.queued-badge[hidden] {
+  display: none;
+}
+
+.session.is-untimed .session-fill {
+  background: #ffffff26;
+}
+
+.session.is-untimed .session-text {
+  min-width: 96px;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  color: var(--washi-faint);
+}
+
+.end-btn {
+  align-self: center;
+}
+
+.end-btn[hidden] {
+  display: none;
+}
+
+.hud .stats {
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.sql-panel {
+  border: 1px solid #ffffff14;
+  border-radius: var(--radius);
+  background: #00000038;
+  overflow: hidden;
+}
+
+.sql-panel[hidden] {
+  display: none;
+}
+
+.sql-title {
+  margin: 0;
+  padding: 6px 12px;
+  border-bottom: 1px solid #ffffff12;
+  background: #ffffff06;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  color: var(--washi-faint);
+}
+
+.sql-code {
+  margin: 0;
+  padding: 10px 12px;
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--washi);
+  white-space: pre;
+  scrollbar-width: thin;
+}
+
+.q-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-height: 18px;
+}
+
+.q-tags {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.q-tag {
+  padding: 1px 8px;
+  border-radius: 99px;
+  background: #93b34e1a;
+  color: var(--wasabi);
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+.q-difficulty {
+  font-size: 10.5px;
+  color: var(--washi-faint);
+  letter-spacing: 0.04em;
+}
+
+.tables[hidden] {
+  display: none !important;
+}
+
+/* 逆方向モードの選択肢は結果テーブルのカード（Issue #26） */
+.choices.is-tables {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.choice.choice-table {
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 6px;
+  min-height: 0;
+  padding: 10px 12px 10px 38px;
+  font-family: var(--font-ui);
+  font-size: 12px;
+}
+
+.choice-table-label {
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  color: var(--washi-faint);
+}
+
+.choice.choice-table .data-table {
+  width: 100%;
+  font-size: 11px;
+}
+
+.choice.choice-table .data-table thead th {
+  position: static;
+  background: transparent;
+  padding: 2px 6px;
+}
+
+.choice.choice-table .data-table tbody td {
+  padding: 2px 6px;
+  white-space: nowrap;
+}
+
+/* ── 結果画面（インライン化、Issue #28） ──────────── */
+
+.result {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  overflow: auto;
+  min-height: 0;
+  width: min(640px, 100%);
+  margin: 24px auto 0;
+  padding: 4px 0 30px;
+}
+
+.result .overlay-title {
+  margin-bottom: 14px;
+}
+
+.result .overlay-score {
+  margin-bottom: 8px;
+}
+
+.result .overlay-actions {
+  width: 100%;
+  margin-top: 6px;
+}
+
+.result .overlay-actions .btn {
+  flex: 1;
+}
+
+.result-subtitle {
+  margin: 4px 0 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  color: var(--washi-faint);
+}
+
+.breakdown-syntax {
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  margin-bottom: 16px;
+}
+
+.breakdown-syntax dd {
+  font-size: 14px;
+}
+
 /* ── 狭い画面 ─────────────────────────────────────── */
 
 @media (max-width: 860px) {
@@ -1035,6 +1496,43 @@ body {
     height: auto;
     min-height: 100%;
     padding: 8px 10px 12px;
+  }
+
+  .app:has(.screen:not([hidden])) {
+    overflow: visible;
+  }
+
+  .home {
+    overflow: visible;
+  }
+
+  .home-modes {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .related-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .home-panels {
+    grid-template-columns: 1fr;
+  }
+
+  .setup-row {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .choices.is-tables {
+    grid-template-columns: 1fr;
+  }
+
+  .result {
+    margin-top: 8px;
+  }
+
+  .result .overlay-actions {
+    flex-direction: column;
   }
 
   .hud {

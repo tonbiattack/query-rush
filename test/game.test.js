@@ -380,3 +380,196 @@ describe('createGame', () => {
     assert.equal(view.byCategory[category].total, 1);
   });
 });
+
+/* ── #27 時間無制限・復習・構文タグ分析 ───────────────── */
+
+/** 任意のバンク・オプションでゲームを作る（時計は手で進める） */
+function makeCustomGame(options) {
+  let clock = 1_000_000;
+  let s = 7;
+  const rng = () => {
+    s = (s * 1664525 + 1013904223) % 4294967296;
+    return s / 4294967296;
+  };
+  const game = createGame({
+    rng,
+    now: () => clock,
+    ...options,
+  });
+  return {
+    game,
+    advance: (ms) => {
+      clock += ms;
+    },
+  };
+}
+
+/** 出題中の問題の正解 / 不正解の選択肢ID */
+function choiceIds(view) {
+  const question = bank.master.find((q) => q.id === view.question.id)
+    ?? bank.filter.find((q) => q.id === view.question.id);
+  const correct = view.choices.find((c) => c.isCorrect || c.id === question?.correct.id)?.id ?? question.correct.id;
+  const wrong = view.choices.find((c) => c.id !== correct).id;
+  return { correct, wrong, question };
+}
+
+describe('untimed（時間無制限）', () => {
+  test('時間が経っても時間切れにならず、残り時間の表示も減らない', () => {
+    const { game, advance } = makeCustomGame({ bank: bank.filter, mode: 'filter', untimed: true });
+    const started = game.start();
+    assert.equal(started.untimed, true);
+    assert.equal(started.remainingQuestionMs, 5000);
+    assert.equal(started.remainingSessionMs, CONFIG.timeAttackSeconds * 1000);
+
+    advance(CONFIG.timeAttackSeconds * 1000 + 60_000);
+    const ticked = game.tick();
+    assert.equal(ticked.status, 'playing');
+    assert.equal(ticked.phase, 'answering');
+    assert.equal(ticked.reveal, null);
+    assert.equal(ticked.remainingSessionMs, CONFIG.timeAttackSeconds * 1000);
+    assert.equal(ticked.remainingQuestionMs, 5000);
+  });
+
+  test('時間無制限では締切を過ぎても回答できる（時間切れ扱いにならない）', () => {
+    const { game, advance } = makeCustomGame({ bank: bank.filter, mode: 'filter', untimed: true });
+    const started = game.start();
+    const { correct } = choiceIds(started);
+    advance(120_000);
+    const answered = game.answer(correct);
+    assert.equal(answered.reveal.outcome, 'correct');
+    assert.ok(answered.score > 0);
+  });
+
+  test('終了操作（finish / endSession）でいつでも終われる', () => {
+    const { game } = makeCustomGame({ bank: bank.filter, mode: 'filter', untimed: true });
+    game.start();
+    const over = game.finish();
+    assert.equal(over.status, 'over');
+    assert.equal(over.phase, 'over');
+    assert.equal(game.answer('x').status, 'over');
+    // 終了後の終了操作は何もしない
+    assert.equal(game.finish().status, 'over');
+  });
+
+  test('Review モードは定義だけで時間無制限として扱われる', () => {
+    const { game, advance } = makeCustomGame({ bank: bank.filter.slice(0, 3), mode: 'review', finite: true });
+    const started = game.start();
+    assert.equal(started.untimed, true);
+    advance(CONFIG.timeAttackSeconds * 1000 + 30_000);
+    assert.equal(game.tick().phase, 'answering');
+  });
+});
+
+describe('review（有限キュー・誤答の再出題）', () => {
+  test('キューが尽きたら終了し、同じ問題は上限つきで再出題される', () => {
+    const target = bank.filter[0];
+    const { game } = makeCustomGame({
+      bank: [target],
+      mode: 'review',
+      untimed: true,
+      finite: true,
+      requeueWrong: true,
+      requeueLimit: 1,
+    });
+    const first = game.start();
+    assert.equal(first.queued, 0);
+
+    // 1回目は不正解 → 後ろへ再追加される
+    const wrong1 = choiceIds(first).wrong;
+    game.answer(wrong1);
+    const next1 = game.next();
+    assert.equal(next1.phase, 'answering');
+    assert.equal(next1.question.id, target.id, '同じ問題が再出題されるはず');
+
+    // 2回目も不正解 → 上限に達しているのでもう追加されない
+    game.answer(choiceIds(next1).wrong);
+    const after2 = game.next();
+    assert.equal(after2.status, 'over');
+    assert.equal(after2.phase, 'over');
+    assert.equal(after2.answered, 2);
+    assert.equal(after2.misses, 2);
+  });
+
+  test('誤答がいったん正解になるとキューは尽きて終了する', () => {
+    const questions = bank.filter.slice(0, 2);
+    const { game } = makeCustomGame({
+      bank: questions,
+      mode: 'review',
+      untimed: true,
+      finite: true,
+      requeueWrong: true,
+      requeueLimit: 1,
+    });
+    const first = game.start();
+    const q1 = first.question.id;
+
+    // 1問目は不正解 → 再出題される
+    game.answer(choiceIds(first).wrong);
+    const second = game.next();
+    const q2 = second.question.id;
+    assert.notEqual(q2, q1);
+
+    // 2問目も不正解 → 再出題
+    game.answer(choiceIds(second).wrong);
+    const third = game.next();
+    assert.ok([q1, q2].includes(third.question.id));
+
+    // 不正解のまま進むと、それぞれ上限1回の再出題のあと終了する
+    let view = game.answer(choiceIds(third).wrong);
+    let steps = 0;
+    while (view.status !== 'over' && steps < 10) {
+      view = game.next();
+      if (view.status !== 'over' && view.phase === 'answering') {
+        view = game.answer(choiceIds(view).wrong);
+      }
+      steps += 1;
+    }
+    assert.equal(view.status, 'over');
+    assert.equal(view.answered, 4);
+  });
+
+  test('有限キューでも正解は得点とストリークに入る', () => {
+    const questions = bank.filter.slice(0, 2);
+    const { game } = makeCustomGame({
+      bank: questions,
+      mode: 'review',
+      untimed: true,
+      finite: true,
+      requeueWrong: true,
+    });
+    const first = game.start();
+    const answered = game.answer(choiceIds(first).correct);
+    assert.equal(answered.reveal.outcome, 'correct');
+    assert.ok(answered.score > 0);
+    assert.equal(game.view().status, 'playing');
+  });
+
+  test('queued は残りの出題数を返し、通常モードでは null', () => {
+    const { game } = makeCustomGame({
+      bank: bank.filter.slice(0, 3),
+      mode: 'review',
+      untimed: true,
+      finite: true,
+      requeueWrong: true,
+    });
+    const view = game.start();
+    assert.equal(view.queued, 2);
+    game.answer(choiceIds(view).wrong);
+    const next = game.next();
+    assert.equal(next.queued, 2, '不正解を1問足したので 3-1+1(再追加)=3問、出題中1問を引いて2');
+  });
+});
+
+describe('構文タグ別の集計（bySyntaxTag）', () => {
+  test('正解・不正解に応じてタグの正誤が積み上がる', () => {
+    const question = bank.filter.find((q) => q.syntaxTags?.length > 0);
+    const { game } = makeCustomGame({ bank: [question], mode: 'filter', untimed: true, finite: true });
+    const view = game.start();
+    const correct = choiceIds(view).correct;
+    game.answer(correct);
+    const after = game.view();
+    for (const tag of question.syntaxTags) {
+      assert.deepEqual(after.bySyntaxTag[tag], { correct: 1, total: 1 }, tag);
+    }
+  });
+});

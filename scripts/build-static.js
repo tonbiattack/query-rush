@@ -21,8 +21,9 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CONFIG } from '../src/config.js';
 import { createDatabase, openEngine } from '../src/engine.js';
-import { MODES, MODE_ORDER } from '../src/modes.js';
+import { MODES, MODE_ORDER, modeList } from '../src/modes.js';
 import { buildQuestionBank } from '../src/questions.js';
+import { computeStats, validateStats } from '../src/stats.js';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const DIST = join(ROOT, 'dist');
@@ -38,6 +39,11 @@ function main() {
 
   const total = Object.values(bank).reduce((sum, list) => sum + list.length, 0);
   if (total === 0) throw new Error('問題を1問も生成できませんでした');
+
+  // 問題数の表示（サイト・README・CI）を同じ集計から作る（Issue #29）
+  const stats = computeStats(bank);
+  const statProblems = validateStats(stats, bank);
+  if (statProblems.length > 0) throw new Error(`問題数の集計が不正です: ${statProblems.join(' / ')}`);
 
   // 2. 静的JSONへ書き出す
   //    クライアントが必要とする情報だけに絞る（正解IDは含めるが、
@@ -55,14 +61,18 @@ function main() {
       maxTableRows: CONFIG.maxTableRows,
       choiceCount: CONFIG.choiceCount,
     },
-    modes: MODE_ORDER.map((id) => ({
-      id,
-      name: MODES[id].name,
-      short: MODES[id].short,
-      description: MODES[id].description,
-      questionSeconds: MODES[id].questionSeconds,
-      tone: MODES[id].tone,
-      questionCount: bank[id].length,
+    stats,
+    modes: modeList().map((mode) => ({
+      id: mode.id,
+      name: mode.name,
+      short: mode.short,
+      description: mode.description,
+      descriptionEn: mode.descriptionEn ?? mode.description,
+      questionSeconds: mode.questionSeconds,
+      tone: mode.tone,
+      kind: mode.kind,
+      untimed: mode.untimed === true,
+      questionCount: bank[mode.id]?.length ?? 0,
     })),
     questions: Object.fromEntries(
       MODE_ORDER.map((id) => [
@@ -86,6 +96,14 @@ function main() {
           /** 誤答時に「その選択肢だとどうなったか」を見せるためのデータ（#23） */
           distractorPreviews: question.distractorPreviews ?? {},
           explanation: question.explanation,
+          /** 逆方向モードの SQL と結果テーブル（#27） */
+          sql: question.sql ?? null,
+          syntaxTags: question.syntaxTags ?? [],
+          difficulty: question.difficulty ?? 2,
+          dialect: question.dialect ?? 'SQLite 3',
+          sourceId: question.sourceId ?? null,
+          sourceMode: question.sourceMode ?? null,
+          explanationEn: question.explanationEn ?? null,
         })),
       ]),
     ),
@@ -95,7 +113,7 @@ function main() {
   mkdirSync(DIST, { recursive: true });
 
   // 3. 静的ファイルをコピー
-  for (const file of ['index.html', 'styles.css', 'app.js', 'records.js', 'engine.js', 'format.js', 'explain.js']) {
+  for (const file of ['index.html', 'styles.css', 'app.js', 'records.js', 'engine.js', 'format.js', 'explain.js', 'i18n.js']) {
     cpSync(join(PUBLIC, file), join(DIST, file));
   }
 
@@ -105,7 +123,7 @@ function main() {
   writeFileSync(join(DIST, '.nojekyll'), '', 'utf8');
 
   console.log(`ビルド完了: ${DIST}`);
-  console.log(`  問題数: ${total}`);
+  console.log(`  問題数: ${total}（ユニーク ${stats.uniqueQuestions} / 逆方向 ${stats.reverseQuestions} / 混合 ${stats.mixedQuestions} / 延べ ${stats.timedQuestions}）`);
   for (const id of MODE_ORDER) {
     console.log(`    ${MODES[id].name}: ${bank[id].length}問`);
   }

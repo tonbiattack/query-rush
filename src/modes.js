@@ -14,6 +14,7 @@ export const MODES = {
     name: 'Filter Rush',
     short: 'Filter',
     description: 'WHERE で行がどう絞られるかを見る',
+    descriptionEn: 'See how WHERE filters the rows',
     /** 1問の制限時間（秒） */
     questionSeconds: 5,
     /** 出題形式 */
@@ -26,6 +27,7 @@ export const MODES = {
     name: 'Advanced',
     short: 'Advanced',
     description: 'AND / OR / IN / BETWEEN / LIKE / NULL の三値論理',
+    descriptionEn: 'AND / OR / IN / BETWEEN / LIKE and NULL three-valued logic',
     questionSeconds: 8,
     kind: 'filter',
     tone: 'ochre',
@@ -35,6 +37,7 @@ export const MODES = {
     name: 'Logic Rush',
     short: 'Logic',
     description: 'CASE / COALESCE / NULLIF / EXISTS の評価結果',
+    descriptionEn: 'What CASE / COALESCE / NULLIF / EXISTS evaluate to',
     questionSeconds: 8,
     kind: 'logic',
     tone: 'plum',
@@ -44,6 +47,7 @@ export const MODES = {
     name: 'Aggregate Rush',
     short: 'Aggregate',
     description: 'GROUP BY / HAVING / 集計関数の結果',
+    descriptionEn: 'GROUP BY / HAVING and aggregate function results',
     questionSeconds: 8,
     kind: 'aggregate',
     tone: 'maguro',
@@ -53,8 +57,50 @@ export const MODES = {
     name: 'Pipeline Rush',
     short: 'Pipeline',
     description: 'CTE / JOIN を段階的に追う',
+    descriptionEn: 'Follow CTEs step by step',
     questionSeconds: 15,
     kind: 'pipeline',
+    tone: 'shari',
+  },
+  join: {
+    id: 'join',
+    name: 'Join Rush',
+    short: 'Join',
+    description: 'INNER JOIN / LEFT JOIN で行がどう変わるか',
+    descriptionEn: 'How INNER JOIN and LEFT JOIN change the rows',
+    questionSeconds: 12,
+    kind: 'join',
+    tone: 'wasabi',
+  },
+  window: {
+    id: 'window',
+    name: 'Window Rush',
+    short: 'Window',
+    description: 'ROW_NUMBER / RANK / LAG / ウィンドウ集計',
+    descriptionEn: 'ROW_NUMBER / RANK / LAG and window aggregates',
+    questionSeconds: 12,
+    kind: 'window',
+    tone: 'plum',
+  },
+  reverse: {
+    id: 'reverse',
+    name: 'Reverse Rush',
+    short: 'Reverse',
+    description: 'SQLを見て、結果の表を当てる',
+    descriptionEn: 'Read the SQL and pick the resulting table',
+    questionSeconds: 12,
+    kind: 'reverse',
+    tone: 'maguro',
+  },
+  review: {
+    id: 'review',
+    name: 'Review',
+    short: 'Review',
+    description: '間違えた問題を時間制限なしで復習',
+    descriptionEn: 'Review the questions you missed, with no timer',
+    questionSeconds: 8,
+    kind: 'review',
+    untimed: true,
     tone: 'shari',
   },
   master: {
@@ -62,6 +108,7 @@ export const MODES = {
     name: 'Master Rush',
     short: 'Master',
     description: '全カテゴリ混合',
+    descriptionEn: 'All categories mixed together',
     questionSeconds: 8,
     kind: 'mixed',
     tone: 'ochre',
@@ -69,7 +116,26 @@ export const MODES = {
 };
 
 /** モードの並び（開始画面の表示順） */
-export const MODE_ORDER = ['filter', 'advanced', 'logic', 'aggregate', 'pipeline', 'master'];
+export const MODE_ORDER = [
+  'filter',
+  'advanced',
+  'logic',
+  'aggregate',
+  'pipeline',
+  'join',
+  'window',
+  'reverse',
+  'master',
+];
+
+/** ユーザーごとの誤答復習モード（問題バンクは持たない） */
+export const REVIEW_MODE = 'review';
+
+/**
+ * 画面に出すモードの並び。Review は固定バンクを持たないため、
+ * バンクを走査する MODE_ORDER とは分ける（Issue #27）。
+ */
+export const DISPLAY_MODE_ORDER = [...MODE_ORDER, REVIEW_MODE];
 
 /** 既定モード */
 export const DEFAULT_MODE = 'filter';
@@ -84,7 +150,10 @@ export function modeOf(value) {
   return isModeId(value) ? MODES[value] : MODES[DEFAULT_MODE];
 }
 
-/** 開始画面用の一覧 */
+/** 開始画面用の一覧（Review を含む表示順） */
 export function modeList() {
-  return MODE_ORDER.map((id) => MODES[id]);
+  return DISPLAY_MODE_ORDER.map((id) => MODES[id]);
 }
+
+/** SQL の実行環境（問題検証・表示で共通に使う） */
+export const DIALECT = 'SQLite 3';

@@ -16,6 +16,7 @@ import { CONFIG } from './config.js';
 import { DATASETS, MODE_DATASETS } from './data.js';
 import { signatureOf } from './engine.js';
 import { MODES } from './modes.js';
+import { buildReverseQuestion, difficultyOf, englishExplanation, SQL_DIALECT, syntaxTagsOf } from './meta.js';
 
 /** 式から列名を取り出す */
 function columnOf(sql) {
@@ -452,7 +453,200 @@ function buildPipelineExplanation(correct, result) {
   }
   return 'CTE の中間結果に対して、外側の WHERE がさらに効く。内側で消えた行は戻らない。';
 }
-/* ── 誤答の理由（#23） ──────────────────────────────── */
+/* ── JOIN（Issue #26） ─────────────────────────────── */
+
+/** JOIN 問題で見せる SQL。文字列リテラルは引用符付きで示す（表示用） */
+function formatJoinLabel(join) {
+  let label = String(join.label ?? '');
+  const quote = (column, value) => {
+    const needle = `${column} = ${value}`;
+    label = label.replace(needle, `${column} = '${value}'`);
+  };
+  if (join.onFilter?.value !== undefined) quote(join.onFilter.column, join.onFilter.value);
+  if (join.where?.value !== undefined) quote(join.where.column, join.where.value);
+  return label;
+}
+
+export function enumerateJoinQuestions(engine, dataset) {
+  const before = engine.baseRows(dataset);
+  const columns = dataset.afterColumns;
+  const candidates = (dataset.joins ?? []).map((join) => ({
+    id: join.id,
+    label: formatJoinLabel(join),
+    sql: join.sql,
+    run: () => engine.runJoin(dataset, join),
+  }));
+
+  const results = new Map();
+  for (const candidate of candidates) results.set(candidate.id, candidate.run());
+
+  const questions = [];
+  for (const correct of candidates) {
+    const result = results.get(correct.id);
+    if (!result.ok) continue;
+    if (result.rows.length === 0 || result.rows.length > CONFIG.maxTableRows) continue;
+
+    const signature = signatureOf(result.rows, columns);
+    const sameResult = candidates.filter(
+      (candidate) =>
+        candidate.id !== correct.id &&
+        results.get(candidate.id).ok &&
+        signatureOf(results.get(candidate.id).rows, columns) === signature,
+    );
+    if (sameResult.length > 0) continue;
+
+    const distractors = candidates
+      .filter((candidate) => candidate.id !== correct.id)
+      .filter((candidate) => {
+        const other = results.get(candidate.id);
+        if (!other.ok) return false;
+        return signatureOf(other.rows, columns) !== signature;
+      })
+      .slice(0, CONFIG.choiceCount - 1);
+    if (distractors.length < CONFIG.choiceCount - 1) continue;
+
+    const rowKey = (row) => columns.map((column) => JSON.stringify(row[column])).join('|');
+    const distractorPreviews = Object.fromEntries(
+      distractors.map((candidate) => {
+        const other = results.get(candidate.id);
+        return [
+          candidate.id,
+          {
+            rows: other.rows,
+            extra: other.rows.filter((row) => !result.rows.some((a) => rowKey(a) === rowKey(row))).map(rowKey),
+            missing: result.rows.filter((row) => !other.rows.some((a) => rowKey(a) === rowKey(row))).map(rowKey),
+            keyBy: 'signature',
+          },
+        ];
+      }),
+    );
+
+    questions.push({
+      id: `${dataset.id}:${correct.id}`,
+      datasetId: dataset.id,
+      mode: 'join',
+      category: MODES.join.short,
+      title: dataset.title,
+      columns,
+      beforeColumns: dataset.columns,
+      before,
+      after: result.rows,
+      diff: { kept: [], removed: [] },
+      correct: { id: correct.id, label: correct.label },
+      distractors: distractors.map((d) => ({ id: d.id, label: d.label })),
+      explanation: buildJoinExplanation(correct, result.rows),
+      distractorPreviews,
+      sql: correct.sql ?? null,
+      showBefore: true,
+    });
+  }
+  return questions;
+}
+
+function buildJoinExplanation(correct, rows) {
+  const label = String(correct.label);
+  const isLeft = /LEFT\s+JOIN/i.test(label);
+  if (isLeft && /IS\s+NULL/i.test(label)) {
+    return 'LEFT JOIN は相手が見つからない行も残す。その後で相手側の列が NULL の行だけを選ぶと、一致しなかった行が取れる。';
+  }
+  if (isLeft) return 'LEFT JOIN は左の行をすべて残し、結合できなければ右の列を NULL にする。';
+  if (/INNER\s+JOIN/i.test(label)) return 'INNER JOIN は結合条件に一致する行だけを残す。一致しない行は消える。';
+  return `JOIN の結果、${rows.length}行になった。`;
+}
+
+/* ── Window（Issue #26） ───────────────────────────── */
+
+export function enumerateWindowQuestions(engine, dataset) {
+  const before = engine.baseRows(dataset);
+  const columns = dataset.afterColumns;
+  const candidates = (dataset.windows ?? []).map((win) => ({
+    id: win.id,
+    label: win.label,
+    sql: win.sql,
+    run: () => engine.runWindow(dataset, win),
+  }));
+
+  const results = new Map();
+  for (const candidate of candidates) results.set(candidate.id, candidate.run());
+
+  const questions = [];
+  for (const correct of candidates) {
+    const result = results.get(correct.id);
+    if (!result.ok) continue;
+    if (result.rows.length === 0 || result.rows.length > CONFIG.maxTableRows) continue;
+
+    const signature = signatureOf(result.rows, columns);
+    const sameResult = candidates.filter(
+      (candidate) =>
+        candidate.id !== correct.id &&
+        results.get(candidate.id).ok &&
+        signatureOf(results.get(candidate.id).rows, columns) === signature,
+    );
+    if (sameResult.length > 0) continue;
+
+    const distractors = candidates
+      .filter((candidate) => candidate.id !== correct.id)
+      .filter((candidate) => {
+        const other = results.get(candidate.id);
+        if (!other.ok) return false;
+        return signatureOf(other.rows, columns) !== signature;
+      })
+      .slice(0, CONFIG.choiceCount - 1);
+    if (distractors.length < CONFIG.choiceCount - 1) continue;
+
+    const rowKey = (row) => columns.map((column) => JSON.stringify(row[column])).join('|');
+    const distractorPreviews = Object.fromEntries(
+      distractors.map((candidate) => {
+        const other = results.get(candidate.id);
+        return [
+          candidate.id,
+          {
+            rows: other.rows,
+            extra: other.rows.filter((row) => !result.rows.some((a) => rowKey(a) === rowKey(row))).map(rowKey),
+            missing: result.rows.filter((row) => !other.rows.some((a) => rowKey(a) === rowKey(row))).map(rowKey),
+            keyBy: 'signature',
+          },
+        ];
+      }),
+    );
+
+    questions.push({
+      id: `${dataset.id}:${correct.id}`,
+      datasetId: dataset.id,
+      mode: 'window',
+      category: MODES.window.short,
+      title: dataset.title,
+      columns,
+      beforeColumns: dataset.columns,
+      before,
+      after: result.rows,
+      diff: { kept: [], removed: [] },
+      correct: { id: correct.id, label: correct.label },
+      distractors: distractors.map((d) => ({ id: d.id, label: d.label })),
+      explanation: buildWindowExplanation(correct, result.rows),
+      distractorPreviews,
+      sql: correct.sql ?? null,
+      showBefore: true,
+    });
+  }
+  return questions;
+}
+
+function buildWindowExplanation(correct, rows) {
+  const label = String(correct.label);
+  if (/ROW_NUMBER/i.test(label)) return 'ROW_NUMBER は並び順に 1, 2, 3… を振る。同順位は作らず、毎行別の番号になる。';
+  if (/DENSE_RANK/i.test(label)) return 'DENSE_RANK は同順位に同じ番号を振り、次の番号を詰める。';
+  if (/RANK\(/i.test(label)) return 'RANK は同順位に同じ番号を振り、次の順位を飛ばす。';
+  if (/LAG/i.test(label)) return 'LAG は同じパーティション内の前の行の値を返す。先頭行は NULL になる。';
+  if (/RANGE/i.test(label)) return 'RANGE フレームは ORDER BY の値が同じ行をまとめて含める。既定の RANGE は現在行と同じ値の行まで広がる。';
+  if (/ROWS/i.test(label)) return 'ROWS フレームは ORDER BY の並びで前の行から現在行までを範囲にする。同じ値でも行ごとに進む。';
+  if (/SUM/i.test(label)) return 'SUM ... OVER はパーティション内の合計を各行に付ける。ORDER BY があれば既定は累積になる。';
+  if (/COUNT/i.test(label)) return 'COUNT(*) OVER はパーティションの行数を各行に付ける。';
+  if (/MAX/i.test(label)) return 'MAX ... OVER はパーティション内の最大値を各行に付ける。';
+  return `ウィンドウ関数の結果、${rows.length}行になった。`;
+}
+
+
 
 // 誤答の理由づけはブラウザと共有する（public/explain.js）
 export { explainWrongChoice } from '../public/explain.js';
@@ -462,40 +656,94 @@ export { explainWrongChoice } from '../public/explain.js';
 /** 1モードぶんの問題を作る */
 export function buildModeBank(engine, mode) {
   if (mode === 'filter') {
-    return DATASETS.flatMap((dataset) => enumerateFilterQuestions(engine, dataset, 'filter'));
+    return withMeta(
+      DATASETS.flatMap((dataset) => enumerateFilterQuestions(engine, dataset, 'filter')),
+      'filter',
+    );
   }
   if (mode === 'advanced') {
-    return MODE_DATASETS.filter((d) => d.mode === 'advanced').flatMap((dataset) =>
-      enumerateFilterQuestions(engine, dataset, 'advanced'),
+    return withMeta(
+      MODE_DATASETS.filter((d) => d.mode === 'advanced').flatMap((dataset) =>
+        enumerateFilterQuestions(engine, dataset, 'advanced'),
+      ),
+      'advanced',
     );
   }
   if (mode === 'logic') {
-    return MODE_DATASETS.filter((d) => d.mode === 'logic').flatMap((dataset) =>
-      enumerateLogicQuestions(engine, dataset),
+    return withMeta(
+      MODE_DATASETS.filter((d) => d.mode === 'logic').flatMap((dataset) =>
+        enumerateLogicQuestions(engine, dataset),
+      ),
+      'logic',
     );
   }
   if (mode === 'aggregate') {
-    return MODE_DATASETS.filter((d) => d.mode === 'aggregate').flatMap((dataset) =>
-      enumerateAggregateQuestions(engine, dataset),
+    return withMeta(
+      MODE_DATASETS.filter((d) => d.mode === 'aggregate').flatMap((dataset) =>
+        enumerateAggregateQuestions(engine, dataset),
+      ),
+      'aggregate',
     );
   }
   if (mode === 'pipeline') {
-    return MODE_DATASETS.filter((d) => d.mode === 'pipeline').flatMap((dataset) =>
-      enumeratePipelineQuestions(engine, dataset),
+    return withMeta(
+      MODE_DATASETS.filter((d) => d.mode === 'pipeline').flatMap((dataset) =>
+        enumeratePipelineQuestions(engine, dataset),
+      ),
+      'pipeline',
+    );
+  }
+  if (mode === 'join') {
+    return withMeta(
+      MODE_DATASETS.filter((d) => d.mode === 'join').flatMap((dataset) =>
+        enumerateJoinQuestions(engine, dataset),
+      ),
+      'join',
+    );
+  }
+  if (mode === 'window') {
+    return withMeta(
+      MODE_DATASETS.filter((d) => d.mode === 'window').flatMap((dataset) =>
+        enumerateWindowQuestions(engine, dataset),
+      ),
+      'window',
+    );
+  }
+  if (mode === 'reverse') {
+    // 全モードの問題から「SQL → 結果」の逆方向問題を作る（#27）
+    return ['filter', 'advanced', 'logic', 'aggregate', 'pipeline', 'join', 'window'].flatMap((id) =>
+      buildModeBank(engine, id)
+        .map((question) => buildReverseQuestion(question, CONFIG))
+        .filter(Boolean),
     );
   }
   if (mode === 'master') {
-    return ['filter', 'advanced', 'logic', 'aggregate', 'pipeline'].flatMap((id) =>
+    return ['filter', 'advanced', 'logic', 'aggregate', 'pipeline', 'join', 'window'].flatMap((id) =>
       buildModeBank(engine, id),
     );
   }
   throw new Error(`不明なモードです: ${mode}`);
 }
 
+/** 構文タグ・難易度を付ける（#26 / #27） */
+function withMeta(questions, mode) {
+  return questions.map((question) => {
+    const sql = question.sql ?? question.correct?.label ?? '';
+    return {
+      ...question,
+      dialect: question.dialect ?? SQL_DIALECT,
+      syntaxTags: question.syntaxTags ?? syntaxTagsOf(sql, question.sourceMode ?? mode),
+      difficulty: question.difficulty ?? difficultyOf(sql, question.sourceMode ?? mode),
+      explanationEn: question.explanationEn ?? englishExplanation(question),
+    };
+  });
+}
+
 /** 全モードの問題バンク */
 export function buildQuestionBank(engine) {
   const bank = {};
   for (const mode of Object.keys(MODES)) {
+    if (mode === 'review') continue; // 復習は端末の誤答記録から組み立てる（固定バンクを持たない）
     bank[mode] = buildModeBank(engine, mode);
   }
   return bank;

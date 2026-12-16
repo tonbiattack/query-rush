@@ -3,7 +3,27 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>QUERY RUSH</title>
+    <title>QUERY RUSH — SQL認識ゲーム</title>
+    <meta
+      name="description"
+      id="meta-description"
+      content="SQLの実行結果から、どのクエリがその変化を起こしたかを4択で当てるSQL認識ゲーム。ユニーク182問（延べ537問）をSQLite 3で自動検証。JOIN・ウィンドウ関数・逆方向問題・復習・時間無制限・英語表示に対応。"
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="QUERY RUSH" />
+    <meta property="og:title" content="QUERY RUSH — SQL認識ゲーム" />
+    <meta
+      property="og:description"
+      content="SQLの実行結果から、どのクエリがその変化を起こしたかを4択で当てるSQL認識ゲーム。ユニーク182問（延べ537問）をSQLite 3で自動検証。"
+    />
+    <meta property="og:url" content="https://tonbiattack.github.io/query-rush/" />
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content="QUERY RUSH — SQL認識ゲーム" />
+    <meta
+      name="twitter:description"
+      content="SQLの実行結果から、どのクエリがその変化を起こしたかを4択で当てるSQL認識ゲーム。ユニーク182問（延べ537問）をSQLite 3で自動検証。"
+    />
+    <meta name="theme-color" content="#14170f" />
     <link rel="stylesheet" href="./styles.css" />
       <!-- Cloudflare Web Analytics: 訪問状況のみ計測し、個人情報は送信しません -->
       <script
@@ -15,73 +35,158 @@
   </head>
   <body>
     <div class="app" id="app">
-      <header class="hud">
-        <div class="brand">
+      <header class="topbar">
+        <button type="button" class="brand brand-btn" id="brand-btn" aria-label="QUERY RUSH — ホーム">
           <span class="brand-mark" aria-hidden="true">QR</span>
           <span class="brand-name">QUERY RUSH</span>
-          <span class="mode-badge" id="mode-badge">Filter</span>
-        </div>
-
-        <div class="session">
-          <div class="session-track"><div class="session-fill" id="session-fill"></div></div>
-          <span class="session-text" id="session-text">60.0</span>
-        </div>
-
-        <div class="stats">
-          <div class="stat">
-            <span class="stat-label">スコア</span>
-            <span class="stat-value" id="score">0</span>
-          </div>
-          <div class="stat stat-streak">
-            <span class="stat-label">ストリーク</span>
-            <span class="stat-value" id="streak">0</span>
-          </div>
-          <div class="stat">
-            <span class="stat-label">正解</span>
-            <span class="stat-value" id="correct">0</span>
-          </div>
-        </div>
+        </button>
+        <nav class="nav" aria-label="ナビゲーション">
+          <button type="button" class="nav-btn" id="home-btn">ホーム</button>
+          <button type="button" class="nav-btn" id="lang-btn">English</button>
+        </nav>
       </header>
 
-      <main class="stage">
-        <section class="tables" id="tables" aria-label="絞り込み前と絞り込み後">
-          <article class="panel panel-before" id="panel-before">
-            <h2 class="panel-title" id="before-title">絞り込み前</h2>
-            <div class="panel-body" id="before-body"></div>
-          </article>
+      <section class="screen home" id="home-screen">
+        <div class="home-main">
+          <p class="overlay-eyebrow" id="home-eyebrow"></p>
+          <h1 class="home-title" id="home-title"></h1>
+          <p class="home-lead" id="home-lead"></p>
+          <p class="home-meta" id="home-stats"></p>
+          <p class="home-dialect" id="home-dialect"></p>
 
-          <div class="arrow" id="arrow" aria-hidden="true">
-            <span class="arrow-line"></span>
-            <span class="arrow-head"></span>
+          <h2 class="section-title" id="home-modes-title"></h2>
+          <div class="mode-picker home-modes" id="mode-picker"></div>
+
+          <div class="setup" id="setup">
+            <p class="setup-selected" id="setup-selected"></p>
+            <div class="setup-row" id="limit-row">
+              <span class="setup-label" id="limit-label"></span>
+              <div class="limit-picker" id="limit-picker"></div>
+            </div>
+            <label class="toggle" id="untimed-row">
+              <input type="checkbox" id="untimed-toggle" />
+              <span id="untimed-label"></span>
+            </label>
+            <div class="setup-actions">
+              <button type="button" class="btn btn-next" id="start-btn"></button>
+              <span class="setup-hint" id="start-hint"></span>
+            </div>
           </div>
 
-          <article class="panel panel-after">
-            <h2 class="panel-title" id="after-title">絞り込み後</h2>
-            <div class="panel-body" id="after-body"></div>
-          </article>
-        </section>
-
-        <section class="ask" aria-live="polite">
-          <p class="ask-text" id="ask-text">どの WHERE でこうなった？</p>
-          <div class="potential" id="potential">
-            <span class="potential-label">いま正解なら</span>
-            <span class="potential-value" id="potential-value">300</span>
-            <span class="potential-unit">点</span>
+          <div class="home-panels">
+            <section class="home-panel">
+              <h2 id="weak-title"></h2>
+              <div id="weak-list"></div>
+            </section>
+            <section class="home-panel">
+              <h2 id="history-title"></h2>
+              <div id="history-list"></div>
+            </section>
           </div>
-        </section>
+          <button type="button" class="btn btn-ghost small" id="clear-records-btn"></button>
+        </div>
 
-        <section class="choices" id="choices" aria-label="選択肢"></section>
+        <footer class="site-footer" id="site-footer">
+          <h2 class="section-title" id="footer-title"></h2>
+          <div class="related-grid" id="related-grid"></div>
+        </footer>
+      </section>
 
-        <section class="reveal" id="reveal" hidden>
-          <p class="reveal-verdict" id="reveal-verdict"></p>
-          <p class="reveal-explanation" id="reveal-explanation"></p>
-          <details class="reveal-detail" id="reveal-detail" hidden>
-            <summary class="reveal-detail-summary" id="reveal-detail-summary">選んだ条件だとどうなったか</summary>
-            <div class="reveal-detail-body" id="reveal-detail-body"></div>
-          </details>
-          <button type="button" class="btn btn-next" id="next-btn">次へ</button>
+      <main class="screen play-screen" id="play-screen" tabindex="-1" hidden>
+        <header class="hud">
+          <div class="brand">
+            <span class="mode-badge" id="mode-badge">Filter</span>
+            <span class="queued-badge" id="queued-badge" hidden></span>
+          </div>
+
+          <div class="session" id="session">
+            <div class="session-track"><div class="session-fill" id="session-fill"></div></div>
+            <span class="session-text" id="session-text">60.0</span>
+          </div>
+
+          <div class="stats">
+            <div class="stat">
+              <span class="stat-label" id="score-label">スコア</span>
+              <span class="stat-value" id="score">0</span>
+            </div>
+            <div class="stat stat-streak">
+              <span class="stat-label" id="streak-label">ストリーク</span>
+              <span class="stat-value" id="streak">0</span>
+            </div>
+            <div class="stat">
+              <span class="stat-label" id="correct-label">正解</span>
+              <span class="stat-value" id="correct">0</span>
+            </div>
+            <button type="button" class="btn btn-ghost small end-btn" id="end-btn" hidden></button>
+          </div>
+        </header>
+
+        <section class="stage">
+          <div class="sql-panel" id="sql-panel" hidden>
+            <h2 class="sql-title" id="sql-title">SQL</h2>
+            <pre class="sql-code" id="sql-code"></pre>
+          </div>
+
+          <div class="q-meta" id="q-meta"></div>
+
+          <section class="tables" id="tables" aria-label="絞り込み前と絞り込み後">
+            <article class="panel panel-before" id="panel-before">
+              <h2 class="panel-title" id="before-title">絞り込み前</h2>
+              <div class="panel-body" id="before-body"></div>
+            </article>
+
+            <div class="arrow" id="arrow" aria-hidden="true">
+              <span class="arrow-line"></span>
+              <span class="arrow-head"></span>
+            </div>
+
+            <article class="panel panel-after">
+              <h2 class="panel-title" id="after-title">絞り込み後</h2>
+              <div class="panel-body" id="after-body"></div>
+            </article>
+          </section>
+
+          <section class="ask" aria-live="polite">
+            <p class="ask-text" id="ask-text">どの WHERE でこうなった？</p>
+            <div class="potential" id="potential">
+              <span class="potential-label" id="potential-label">いま正解なら</span>
+              <span class="potential-value" id="potential-value">300</span>
+              <span class="potential-unit" id="potential-unit">点</span>
+            </div>
+          </section>
+
+          <section class="choices" id="choices" aria-label="選択肢"></section>
+
+          <section class="reveal" id="reveal" aria-live="polite" hidden>
+            <p class="reveal-verdict" id="reveal-verdict"></p>
+            <p class="reveal-explanation" id="reveal-explanation"></p>
+            <details class="reveal-detail" id="reveal-detail" hidden>
+              <summary class="reveal-detail-summary" id="reveal-detail-summary">選んだ条件だとどうなったか</summary>
+              <div class="reveal-detail-body" id="reveal-detail-body"></div>
+            </details>
+            <button type="button" class="btn btn-next" id="next-btn">次へ</button>
+          </section>
         </section>
       </main>
+
+      <section class="screen result" id="result-screen" hidden>
+        <p class="overlay-eyebrow" id="result-eyebrow"></p>
+        <h1 class="overlay-title" id="result-title"></h1>
+        <div class="overlay-score">
+          <strong id="result-score">0</strong>
+          <span id="result-unit"></span>
+        </div>
+        <p class="record-line" id="result-best"></p>
+        <dl class="breakdown" id="result-breakdown"></dl>
+        <div id="result-categories"></div>
+        <div id="result-syntax"></div>
+        <p class="overlay-lead" id="result-verdict"></p>
+        <div class="overlay-actions" id="result-actions">
+          <button type="button" class="btn btn-next" id="retry-btn"></button>
+          <button type="button" class="btn btn-ghost" id="review-btn"></button>
+          <button type="button" class="btn btn-ghost" id="result-home-btn"></button>
+        </div>
+      </section>
     </div>
 
     <div class="overlay" id="overlay" hidden>
